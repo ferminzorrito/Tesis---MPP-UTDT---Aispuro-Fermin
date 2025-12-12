@@ -1,0 +1,439 @@
+---
+title: "V2 reg log mate"
+output: html_document
+date: "2025-11-18"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+setwd(choose.dir())
+```
+
+```{r}
+# Librerías básicas
+library(tidyverse)
+library(caret)
+library(randomForest)
+library(pROC)
+
+# Establecer la semilla
+set.seed(1234)
+```
+
+
+
+```{r}
+df_trabajar_mate <- read.csv("DF_SUBSET_NOVIEMBRE_FINAL.csv", sep = ",")
+```
+
+
+```{r}
+df_trabajar_mate_VALE <- df_trabajar_mate %>%
+  select(-c(Ldesemp_bin, lpondera, mpondera)) 
+```
+
+
+```{r}
+# ============================================
+# 1. PREPARACIÓN DE DATOS
+# ============================================
+
+# Verificar estructura de la base
+str(df_trabajar_mate_VALE)
+summary(df_trabajar_mate_VALE)
+
+# Verificar la variable dependiente
+table(df_trabajar_mate_VALE$Mdesemp_bin)
+prop.table(table(df_trabajar_mate_VALE$Mdesemp_bin))
+
+# Convertir variable dependiente a factor con nombres válidos
+df_trabajar_mate_VALE$Mdesemp_bin <- factor(df_trabajar_mate_VALE$Mdesemp_bin,
+                                            levels = c(0, 1),
+                                            labels = c("No_Vulnerable", "Vulnerable"))
+
+# Verificar la conversión
+table(df_trabajar_mate_VALE$Mdesemp_bin)
+```
+
+
+
+```{r}
+# ============================================
+# 2. DIVISIÓN DE DATOS: ENTRENAMIENTO Y PRUEBA
+# ============================================
+
+# Crear partición 70% entrenamiento - 30% prueba
+indice_train <- createDataPartition(df_trabajar_mate_VALE$Mdesemp_bin, 
+                                    p = 0.7, 
+                                    list = FALSE)
+
+datos_train <- df_trabajar_mate_VALE[indice_train, ]
+datos_test <- df_trabajar_mate_VALE[-indice_train, ]
+
+# Verificar balance en ambos conjuntos
+cat("\nDistribución en conjunto de entrenamiento:\n")
+print(table(datos_train$Mdesemp_bin))
+cat("\nDistribución en conjunto de prueba:\n")
+print(table(datos_test$Mdesemp_bin))
+```
+```{r}
+# ============================================
+# 3. ENTRENAMIENTO DEL MODELO
+# ============================================
+
+# Configurar control de entrenamiento
+ctrl <- trainControl(method = "cv",           # Validación cruzada
+                     number = 10,             # 10 folds
+                     summaryFunction = twoClassSummary,
+                     classProbs = TRUE,
+                     savePredictions = "final")
+
+# Entrenar modelo de regresión logística
+modelo_logistico <- train(Mdesemp_bin ~ .,
+                          data = datos_train,
+                          method = "glm",
+                          family = "binomial",
+                          trControl = ctrl,
+                          metric = "ROC")
+
+# Ver resumen del modelo
+print(modelo_logistico)
+summary(modelo_logistico$finalModel)
+
+```
+
+
+```{r}
+# ============================================
+# 4. PREDICCIONES EN CONJUNTO DE PRUEBA
+# ============================================
+
+# Realizar predicciones
+predicciones <- predict(modelo_logistico, newdata = datos_test)
+predicciones_prob <- predict(modelo_logistico, newdata = datos_test, type = "prob")
+
+```
+
+```{r}
+# ============================================
+# 5. EVALUACIÓN DEL MODELO
+# ============================================
+
+# Matriz de confusión
+matriz_confusion <- confusionMatrix(predicciones, 
+                                    datos_test$Mdesemp_bin,
+                                    positive = "Vulnerable")
+print(matriz_confusion)
+```
+
+
+
+
+
+```{r}
+# Extraer métricas principales
+accuracy <- matriz_confusion$overall["Accuracy"]
+kappa <- matriz_confusion$overall["Kappa"]
+sensibilidad <- matriz_confusion$byClass["Sensitivity"]
+especificidad <- matriz_confusion$byClass["Specificity"]
+balanced_accuracy <- matriz_confusion$byClass["Balanced Accuracy"]
+
+cat("\n========== RESUMEN DE MÉTRICAS ==========\n")
+cat("Accuracy:", round(accuracy, 4), "\n")
+cat("Kappa:", round(kappa, 4), "\n")
+cat("Sensibilidad:", round(sensibilidad, 4), "\n")
+cat("Especificidad:", round(especificidad, 4), "\n")
+cat("Balanced Accuracy:", round(balanced_accuracy, 4), "\n")
+```
+
+```{r}
+# ============================================
+# 6. CURVA ROC Y AUC
+# ============================================
+
+# Calcular curva ROC
+roc_obj <- roc(datos_test$Mdesemp_bin, predicciones_prob$Vulnerable)
+auc_value <- auc(roc_obj)
+
+cat("\nAUC:", round(auc_value, 4), "\n")
+
+# Graficar curva ROC
+plot(roc_obj, 
+     main = paste("Curva ROC - Matemática\nAUC =", round(auc_value, 2)),
+     col = "blue",
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")
+```
+######### AHORA PROBAMOS OPTIMIZACION POR REDUCCION DE VARIABLES EN INTERACCION
+
+
+
+```{r}
+# ============================================
+# OPTIMIZACIÓN: SELECCIÓN DE VARIABLES (RFE)
+# ============================================
+
+library(caret)
+library(pROC)
+
+set.seed(1234)
+
+# ============================================
+# 1. CONFIGURAR RFE
+# ============================================
+
+# Definir funciones para regresión logística
+ctrl_rfe <- rfeControl(
+  functions = lrFuncs,  # Funciones para regresión logística
+  method = "cv",         # Validación cruzada
+  number = 10,           # 10 folds
+  verbose = TRUE
+)
+```
+
+```{r}
+# ============================================
+# 2. EJECUTAR RFE (SELECCIÓN DE VARIABLES)
+# ============================================
+
+# Separar variables independientes y dependiente
+x_train <- datos_train[, -which(names(datos_train) == "Mdesemp_bin")]
+y_train <- datos_train$Mdesemp_bin
+
+# Definir tamaños de subconjuntos a probar
+tamaños <- c(10, 20, 30, 50, 70, 100, 150)
+
+# Ejecutar RFE
+cat("\nEjecutando RFE... esto puede tomar varios minutos\n")
+resultado_rfe <- rfe(
+  x = x_train,
+  y = y_train,
+  sizes = tamaños,
+  rfeControl = ctrl_rfe,
+  method = "glm"
+)
+```
+```{r}
+# ============================================
+# 3. CREAR DATASET CON VARIABLES SELECCIONADAS
+# ============================================
+
+# Variables seleccionadas
+vars_seleccionadas <- resultado_rfe$optVariables
+
+# Crear nuevos datasets solo con variables seleccionadas
+datos_train_rfe <- datos_train[, c(vars_seleccionadas, "Mdesemp_bin")]
+datos_test_rfe <- datos_test[, c(vars_seleccionadas, "Mdesemp_bin")]
+
+```
+
+```{r}
+# ============================================
+# 4. ENTRENAR MODELO CON VARIABLES SELECCIONADAS
+# ============================================
+
+ctrl <- trainControl(
+  method = "cv",
+  number = 10,
+  summaryFunction = twoClassSummary,
+  classProbs = TRUE,
+  savePredictions = "final"
+)
+
+modelo_rfe <- train(
+  Mdesemp_bin ~ .,
+  data = datos_train_rfe,
+  method = "glm",
+  family = "binomial",
+  trControl = ctrl,
+  metric = "ROC"
+)
+
+print(modelo_rfe)
+```
+
+
+```{r}
+# ============================================
+# 5. PREDICCIONES Y EVALUACIÓN
+# ============================================
+
+# Predicciones
+predicciones_rfe <- predict(modelo_rfe, newdata = datos_test_rfe)
+predicciones_prob_rfe <- predict(modelo_rfe, newdata = datos_test_rfe, type = "prob")
+
+# Matriz de confusión
+matriz_confusion_rfe <- confusionMatrix(
+  predicciones_rfe,
+  datos_test_rfe$Mdesemp_bin,
+  positive = "Vulnerable"
+)
+
+print(matriz_confusion_rfe)
+
+# Métricas
+accuracy_rfe <- matriz_confusion_rfe$overall["Accuracy"]
+kappa_rfe <- matriz_confusion_rfe$overall["Kappa"]
+sensibilidad_rfe <- matriz_confusion_rfe$byClass["Sensitivity"]
+especificidad_rfe <- matriz_confusion_rfe$byClass["Specificity"]
+balanced_accuracy_rfe <- matriz_confusion_rfe$byClass["Balanced Accuracy"]
+
+cat("\n========== MÉTRICAS MODELO RFE ==========\n")
+cat("Accuracy:", round(accuracy_rfe, 4), "\n")
+cat("Kappa:", round(kappa_rfe, 4), "\n")
+cat("Sensibilidad:", round(sensibilidad_rfe, 4), "\n")
+cat("Especificidad:", round(especificidad_rfe, 4), "\n")
+cat("Balanced Accuracy:", round(balanced_accuracy_rfe, 4), "\n")
+```
+
+
+```{r}
+# ============================================
+# 6. CURVA ROC
+# ============================================
+
+roc_rfe <- roc(datos_test_rfe$Mdesemp_bin, predicciones_prob_rfe$Vulnerable)
+auc_rfe <- auc(roc_rfe)
+
+cat("\nAUC (RFE):", round(auc_rfe, 4), "\n")
+
+# Graficar curva ROC
+plot(roc_rfe,
+     main = paste("Curva ROC - Matemática (RFE)\nAUC =", round(auc_rfe, 2)),
+     col = "blue",
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")
+```
+
+
+```{r}
+# ============================================
+# 7. ANÁLISIS DE IMPORTANCIA DE VARIABLES
+# ============================================
+
+# MODELO BÁSICO (GLM COMPLETO)
+# Extraer coeficientes del modelo logístico
+coeficientes <- summary(modelo_logistico$finalModel)$coefficients
+
+# Crear dataframe ordenado por valor absoluto del coeficiente
+importance_glm <- data.frame(
+  Variable = rownames(coeficientes),
+  Coeficiente = coeficientes[, "Estimate"],
+  Error_Std = coeficientes[, "Std. Error"],
+  Z_value = coeficientes[, "z value"],
+  P_value = coeficientes[, "Pr(>|z|)"]
+)
+
+# Calcular importancia absoluta
+importance_glm$Importancia_Abs <- abs(importance_glm$Coeficiente)
+
+# Ordenar por importancia
+importance_glm <- importance_glm[order(importance_glm$Importancia_Abs, decreasing = TRUE), ]
+
+# Mostrar top 20
+cat("\n=== TOP 20 VARIABLES - REGRESIÓN LOGÍSTICA MATEMÁTICA ===\n")
+print(head(importance_glm[importance_glm$Variable != "(Intercept)", ], 20))
+
+# GRÁFICO DE IMPORTANCIA (Top 20)
+top20_glm <- head(importance_glm[importance_glm$Variable != "(Intercept)", ], 20)
+
+par(mar = c(5, 10, 4, 2))
+barplot(
+  top20_glm$Importancia_Abs,
+  names.arg = top20_glm$Variable,
+  horiz = TRUE,
+  las = 1,
+  col = ifelse(top20_glm$Coeficiente > 0, "darkred", "darkblue"),
+  main = "Top 20 Variables - Regresión Logística Matemática\n(Importancia = |Coeficiente|)",
+  xlab = "Valor Absoluto del Coeficiente",
+  cex.names = 0.8
+)
+legend("bottomright", 
+       legend = c("Positivo (↑ riesgo)", "Negativo (↓ riesgo)"),
+       fill = c("darkred", "darkblue"),
+       cex = 0.8)
+
+
+# MODELO CON RFE (VARIABLES SELECCIONADAS)
+# Extraer coeficientes del modelo RFE
+coeficientes_rfe <- summary(modelo_rfe$finalModel)$coefficients
+
+# Crear dataframe
+importance_rfe <- data.frame(
+  Variable = rownames(coeficientes_rfe),
+  Coeficiente = coeficientes_rfe[, "Estimate"],
+  Error_Std = coeficientes_rfe[, "Std. Error"],
+  Z_value = coeficientes_rfe[, "z value"],
+  P_value = coeficientes_rfe[, "Pr(>|z|)"]
+)
+
+importance_rfe$Importancia_Abs <- abs(importance_rfe$Coeficiente)
+importance_rfe <- importance_rfe[order(importance_rfe$Importancia_Abs, decreasing = TRUE), ]
+
+cat("\n=== VARIABLES SELECCIONADAS POR RFE ===\n")
+cat("Total de variables seleccionadas:", length(vars_seleccionadas), "\n\n")
+print(importance_rfe[importance_rfe$Variable != "(Intercept)", ])
+
+# GRÁFICO DE IMPORTANCIA RFE (todas las variables seleccionadas)
+top_rfe <- importance_rfe[importance_rfe$Variable != "(Intercept)", ]
+
+# Limitar a top 20 si hay más de 20 variables
+if(nrow(top_rfe) > 20) {
+  top_rfe <- head(top_rfe, 20)
+  titulo <- "Top 20 Variables - Modelo RFE Matemática\n(Importancia = |Coeficiente|)"
+} else {
+  titulo <- paste("Variables Seleccionadas - Modelo RFE Matemática\n(", 
+                  nrow(top_rfe), " variables)\n(Importancia = |Coeficiente|)")
+}
+
+par(mar = c(5, 10, 4, 2))
+barplot(
+  top_rfe$Importancia_Abs,
+  names.arg = top_rfe$Variable,
+  horiz = TRUE,
+  las = 1,
+  col = ifelse(top_rfe$Coeficiente > 0, "darkred", "darkblue"),
+  main = titulo,
+  xlab = "Valor Absoluto del Coeficiente",
+  cex.names = 0.8
+)
+legend("bottomright", 
+       legend = c("Positivo (↑ riesgo)", "Negativo (↓ riesgo)"),
+       fill = c("darkred", "darkblue"),
+       cex = 0.8)
+
+# Resetear parámetros gráficos
+par(mar = c(5, 4, 4, 2))
+
+# COMPARACIÓN: Variables que aparecen en ambos tops
+top20_nombres_glm <- top20_glm$Variable
+top_nombres_rfe <- top_rfe$Variable
+
+vars_comunes <- intersect(top20_nombres_glm, top_nombres_rfe)
+
+cat("\n=== VARIABLES COMUNES EN AMBOS MODELOS ===\n")
+cat("Variables que aparecen en top 20 de ambos modelos:", length(vars_comunes), "\n")
+if(length(vars_comunes) > 0) {
+  print(vars_comunes)
+}
+
+# EXPORTAR TABLAS
+write.csv(importance_glm, 
+          "importance_variables_GLM_matematica.csv", 
+          row.names = FALSE)
+
+write.csv(importance_rfe, 
+          "importance_variables_RFE_matematica.csv", 
+          row.names = FALSE)
+
+# Exportar lista de variables seleccionadas por RFE
+write.csv(data.frame(Variable = vars_seleccionadas), 
+          "variables_seleccionadas_RFE_matematica.csv", 
+          row.names = FALSE)
+
+cat("\n✓ Tablas de importancia guardadas\n")
+```
+

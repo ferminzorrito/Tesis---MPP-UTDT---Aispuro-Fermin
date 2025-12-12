@@ -1,0 +1,350 @@
+---
+title: "Random lengua"
+output: html_document
+date: "2025-11-30"
+---
+```{r}
+
+```
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+setwd(choose.dir())
+```
+
+```{r}
+# ============================================
+# RANDOM FOREST PARA LENGUA
+# ============================================
+
+library(randomForest)
+library(caret)
+library(pROC)
+library(dplyr)
+
+# 1. CARGAR DATOS
+df_lengua_rf <- read.csv("DF_FINAL_NOV_LENGUA_BALANCEADO.csv", sep = ",")
+
+cat("\n=== INFORMACIÓN DEL DATASET ===\n")
+cat("Dimensiones:", nrow(df_lengua_rf), "filas x", ncol(df_lengua_rf), "columnas\n")
+cat("Distribución de la variable objetivo:\n")
+print(table(df_lengua_rf$Ldesemp_bin))
+cat("Proporción:\n")
+print(prop.table(table(df_lengua_rf$Ldesemp_bin)))
+
+```
+```{r}
+# 2. PREPARAR LOS DATOS
+X_rf <- df_lengua_rf %>% 
+  select(-Ldesemp_bin)
+Y_rf <- as.factor(df_lengua_rf$Ldesemp_bin)
+```
+
+```{r}
+# 3. DIVIDIR EN ENTRENAMIENTO Y PRUEBA
+set.seed(1234)
+trainIndex_rf <- createDataPartition(Y_rf, p = 0.8, list = FALSE)
+
+X_train_rf <- X_rf[trainIndex_rf, ]
+Y_train_rf <- Y_rf[trainIndex_rf]
+X_test_rf <- X_rf[-trainIndex_rf, ]
+Y_test_rf <- Y_rf[-trainIndex_rf]
+
+cat("\n=== DIVISIÓN DE DATOS ===\n")
+cat("Entrenamiento:", length(Y_train_rf), "observaciones\n")
+cat("Prueba:", length(Y_test_rf), "observaciones\n")
+```
+
+
+
+
+```{r}
+# 4. ENTRENAR RANDOM FOREST
+cat("\n=== ENTRENANDO RANDOM FOREST ===\n")
+
+set.seed(1234)
+modelo_rf_lengua <- randomForest(
+  x = X_train_rf,
+  y = Y_train_rf,
+  ntree = 500,
+  mtry = sqrt(ncol(X_train_rf)),
+  importance = TRUE,
+  verbose = TRUE
+)
+
+print(modelo_rf_lengua)
+
+```
+
+```{r}
+
+# 5. PREDICCIONES
+cat("\n=== REALIZANDO PREDICCIONES ===\n")
+
+# Predicciones de clase
+pred_clase_rf <- predict(modelo_rf_lengua, X_test_rf, type = "response")
+
+# Predicciones de probabilidad
+pred_prob_rf <- predict(modelo_rf_lengua, X_test_rf, type = "prob")[, 2]
+
+```
+```{r}
+# 6. MATRIZ DE CONFUSIÓN
+cat("\n=== MATRIZ DE CONFUSIÓN ===\n")
+conf_matrix_rf <- table(Real = Y_test_rf, Predicho = pred_clase_rf)
+print(conf_matrix_rf)
+```
+```{r}
+# 7. MÉTRICAS DE EVALUACIÓN
+cat("\n=== MÉTRICAS DE EVALUACIÓN ===\n")
+
+accuracy_rf <- sum(diag(conf_matrix_rf)) / sum(conf_matrix_rf)
+sensitivity_rf <- conf_matrix_rf[2,2] / sum(conf_matrix_rf[2,])
+specificity_rf <- conf_matrix_rf[1,1] / sum(conf_matrix_rf[1,])
+precision_rf <- conf_matrix_rf[2,2] / sum(conf_matrix_rf[,2])
+
+cat("Accuracy:", round(accuracy_rf * 100, 2), "%\n")
+cat("Sensitivity (Recall):", round(sensitivity_rf * 100, 2), "%\n")
+cat("Specificity:", round(specificity_rf * 100, 2), "%\n")
+cat("Precision:", round(precision_rf * 100, 2), "%\n")
+```
+```{r}
+
+# 8. CURVA ROC
+plot(roc_rf_lengua,
+     main = "Curva ROC - Random Forest (Lengua)",
+     col = "darkgreen",
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")
+legend("bottomright",
+       legend = paste("AUC =", round(auc_rf_lengua, 4)),
+       col = "darkgreen",
+       lwd = 2)
+```
+
+```{r}
+# 9. IMPORTANCIA DE VARIABLES
+cat("\n=== TOP 20 VARIABLES MÁS IMPORTANTES ===\n")
+
+importance_rf <- importance(modelo_rf_lengua)
+importance_df_rf <- data.frame(
+  Variable = rownames(importance_rf),
+  MeanDecreaseAccuracy = importance_rf[, "MeanDecreaseAccuracy"],
+  MeanDecreaseGini = importance_rf[, "MeanDecreaseGini"]
+)
+
+importance_ordenada_rf <- importance_df_rf[order(-importance_df_rf$MeanDecreaseGini), ]
+print(head(importance_ordenada_rf, 20))
+
+# Gráfico de importancia
+varImpPlot(modelo_rf_lengua,
+           n.var = 20,
+           main = "Top 20 Variables - Random Forest (Lengua)")
+```
+```{r}
+# 10. ERROR OOB POR NÚMERO DE ÁRBOLES
+plot(modelo_rf_lengua,
+     main = "Error OOB vs Número de Árboles")
+legend("topright",
+       legend = c("OOB", "Clase 0", "Clase 1"),
+       col = 1:3,
+       lty = 1:3)
+```
+
+
+```{r}
+# ============================================
+# RANDOM FOREST OPTIMIZADO PARA LENGUA
+# ============================================
+
+library(randomForest)
+library(caret)
+library(pROC)
+library(dplyr)
+
+# 1. CARGAR DATOS
+df_lengua_rf_opt <- read.csv("DF_FINAL_NOV_LENGUA_BALANCEADO.csv", sep = ",")
+
+cat("\n=== INFORMACIÓN DEL DATASET ===\n")
+cat("Dimensiones:", nrow(df_lengua_rf_opt), "filas x", ncol(df_lengua_rf_opt), "columnas\n")
+```
+
+```{r}
+# 2. PREPARAR LOS DATOS
+X_rf_opt <- df_lengua_rf_opt %>% 
+  select(-Ldesemp_bin)
+Y_rf_opt <- as.factor(df_lengua_rf_opt$Ldesemp_bin)
+```
+
+```{r}
+# 3. DIVIDIR EN ENTRENAMIENTO Y PRUEBA
+set.seed(1234)
+trainIndex_rf_opt <- createDataPartition(Y_rf_opt, p = 0.8, list = FALSE)
+
+X_train_rf_opt <- X_rf_opt[trainIndex_rf_opt, ]
+Y_train_rf_opt <- Y_rf_opt[trainIndex_rf_opt]
+X_test_rf_opt <- X_rf_opt[-trainIndex_rf_opt, ]
+Y_test_rf_opt <- Y_rf_opt[-trainIndex_rf_opt]
+
+cat("\n=== DIVISIÓN DE DATOS ===\n")
+cat("Entrenamiento:", length(Y_train_rf_opt), "observaciones\n")
+cat("Prueba:", length(Y_test_rf_opt), "observaciones\n")
+```
+```{r}
+# 4. DEFINIR GRILLA DE HIPERPARÁMETROS
+param_grid_rf <- expand.grid(
+  ntree = c(300, 500, 700),
+  mtry = c(sqrt(ncol(X_train_rf_opt)), 
+           ncol(X_train_rf_opt)/3, 
+           ncol(X_train_rf_opt)/2),
+  nodesize = c(1, 5, 10),
+  maxnodes = c(NULL, 50, 100)
+)
+
+cat("\n=== INICIANDO BÚSQUEDA DE HIPERPARÁMETROS ===\n")
+cat("Total de combinaciones:", nrow(param_grid_rf), "\n\n")
+```
+
+```{r}
+# 5. BÚSQUEDA DE HIPERPARÁMETROS
+resultados_rf_opt <- data.frame()
+
+for(i in 1:nrow(param_grid_rf)) {
+  
+  cat("Probando combinación", i, "de", nrow(param_grid_rf), "\n")
+  
+  set.seed(1234)
+  modelo_temp_rf <- randomForest(
+    x = X_train_rf_opt,
+    y = Y_train_rf_opt,
+    ntree = param_grid_rf$ntree[i],
+    mtry = round(param_grid_rf$mtry[i]),
+    nodesize = param_grid_rf$nodesize[i],
+    maxnodes = param_grid_rf$maxnodes[i],
+    importance = TRUE
+  )
+  
+  # Predicciones
+  pred_clase_temp_rf <- predict(modelo_temp_rf, X_test_rf_opt, type = "response")
+  pred_prob_temp_rf <- predict(modelo_temp_rf, X_test_rf_opt, type = "prob")[, 2]
+  
+  # Métricas
+  conf_matrix_temp_rf <- table(Real = Y_test_rf_opt, Predicho = pred_clase_temp_rf)
+  accuracy_temp_rf <- sum(diag(conf_matrix_temp_rf)) / sum(conf_matrix_temp_rf)
+  sensitivity_temp_rf <- conf_matrix_temp_rf[2,2] / sum(conf_matrix_temp_rf[2,])
+  specificity_temp_rf <- conf_matrix_temp_rf[1,1] / sum(conf_matrix_temp_rf[1,])
+  precision_temp_rf <- conf_matrix_temp_rf[2,2] / sum(conf_matrix_temp_rf[,2])
+  
+  roc_temp_rf <- roc(Y_test_rf_opt, pred_prob_temp_rf, quiet = TRUE)
+  auc_temp_rf <- auc(roc_temp_rf)
+  
+  # OOB Error
+  oob_error <- modelo_temp_rf$err.rate[param_grid_rf$ntree[i], "OOB"]
+  
+  # Guardar resultados
+  resultados_rf_opt <- rbind(resultados_rf_opt, data.frame(
+    combinacion = i,
+    ntree = param_grid_rf$ntree[i],
+    mtry = round(param_grid_rf$mtry[i]),
+    nodesize = param_grid_rf$nodesize[i],
+    maxnodes = ifelse(is.null(param_grid_rf$maxnodes[i]), NA, param_grid_rf$maxnodes[i]),
+    accuracy = accuracy_temp_rf,
+    sensitivity = sensitivity_temp_rf,
+    specificity = specificity_temp_rf,
+    precision = precision_temp_rf,
+    auc = auc_temp_rf,
+    oob_error = oob_error
+  ))
+}
+```
+
+```{r}
+# 6. MOSTRAR RESULTADOS
+cat("\n=== RESUMEN DE RESULTADOS ===\n")
+cat("Total de combinaciones probadas:", nrow(resultados_rf_opt), "\n")
+
+# Filtrar resultados válidos
+resultados_validos_rf_opt <- resultados_rf_opt[!is.na(resultados_rf_opt$auc), ]
+
+cat("\n=== TOP 10 MEJORES COMBINACIONES (por AUC) ===\n")
+resultados_ordenados_rf_opt <- resultados_validos_rf_opt[order(-resultados_validos_rf_opt$auc), ]
+print(head(resultados_ordenados_rf_opt, 10))
+
+```
+```{r}
+# 7. ENTRENAR MODELO FINAL CON MEJORES PARÁMETROS
+mejor_rf_opt <- resultados_ordenados_rf_opt[1, ]
+cat("\n=== MEJOR COMBINACIÓN ===\n")
+print(mejor_rf_opt)
+
+set.seed(1234)
+modelo_final_rf_opt <- randomForest(
+  x = X_train_rf_opt,
+  y = Y_train_rf_opt,
+  ntree = mejor_rf_opt$ntree,
+  mtry = mejor_rf_opt$mtry,
+  nodesize = mejor_rf_opt$nodesize,
+  maxnodes = ifelse(is.na(mejor_rf_opt$maxnodes), NULL, mejor_rf_opt$maxnodes),
+  importance = TRUE
+)
+
+print(modelo_final_rf_opt)
+```
+
+```{r}
+# 8. EVALUACIÓN FINAL
+pred_clase_final_rf_opt <- predict(modelo_final_rf_opt, X_test_rf_opt, type = "response")
+pred_prob_final_rf_opt <- predict(modelo_final_rf_opt, X_test_rf_opt, type = "prob")[, 2]
+
+cat("\n=== EVALUACIÓN MODELO FINAL OPTIMIZADO ===\n")
+conf_matrix_final_rf_opt <- table(Real = Y_test_rf_opt, Predicho = pred_clase_final_rf_opt)
+print(conf_matrix_final_rf_opt)
+
+accuracy_final_rf_opt <- sum(diag(conf_matrix_final_rf_opt)) / sum(conf_matrix_final_rf_opt)
+sensitivity_final_rf_opt <- conf_matrix_final_rf_opt[2,2] / sum(conf_matrix_final_rf_opt[2,])
+specificity_final_rf_opt <- conf_matrix_final_rf_opt[1,1] / sum(conf_matrix_final_rf_opt[1,])
+precision_final_rf_opt <- conf_matrix_final_rf_opt[2,2] / sum(conf_matrix_final_rf_opt[,2])
+
+cat("\nAccuracy:", round(accuracy_final_rf_opt * 100, 2), "%\n")
+cat("Sensitivity:", round(sensitivity_final_rf_opt * 100, 2), "%\n")
+cat("Specificity:", round(specificity_final_rf_opt * 100, 2), "%\n")
+cat("Precision:", round(precision_final_rf_opt * 100, 2), "%\n")
+
+roc_final_rf_opt <- roc(Y_test_rf_opt, pred_prob_final_rf_opt)
+cat("AUC:", round(auc(roc_final_rf_opt), 4), "\n")
+cat("OOB Error:", round(modelo_final_rf_opt$err.rate[mejor_rf_opt$ntree, "OOB"], 4), "\n")
+```
+
+```{r}
+# 9. CURVA ROC
+plot(roc_final_rf_opt,
+     main = "Curva ROC - Random Forest Optimizado (Lengua)",
+     col = "darkgreen",
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")
+legend("bottomright",
+       legend = paste("AUC =", round(auc(roc_final_rf_opt), 4)),
+       col = "darkgreen",
+       lwd = 2)
+```
+```{r}
+# 10. IMPORTANCIA DE VARIABLES
+cat("\n=== TOP 20 VARIABLES MÁS IMPORTANTES ===\n")
+importance_final_rf_opt <- importance(modelo_final_rf_opt)
+importance_df_final_rf_opt <- data.frame(
+  Variable = rownames(importance_final_rf_opt),
+  MeanDecreaseAccuracy = importance_final_rf_opt[, "MeanDecreaseAccuracy"],
+  MeanDecreaseGini = importance_final_rf_opt[, "MeanDecreaseGini"]
+)
+
+importance_ordenada_final_rf_opt <- importance_df_final_rf_opt[order(-importance_df_final_rf_opt$MeanDecreaseGini), ]
+print(head(importance_ordenada_final_rf_opt, 20))
+
+varImpPlot(modelo_final_rf_opt,
+           n.var = 20,
+           main = "Top 20 Variables - Random Forest Optimizado (Lengua)")
+```
+

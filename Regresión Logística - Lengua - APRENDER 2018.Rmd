@@ -1,0 +1,397 @@
+---
+title: "Reg log lengua vale"
+output: html_document
+date: "2025-12-01"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+setwd(choose.dir())
+```
+
+```{r}
+
+library(tidyverse)
+library(caret)
+library(randomForest)
+library(pROC)
+
+# Establecer la semilla
+set.seed(1234)
+
+# Cargar datos
+df_trabajar_lengua <- read.csv("DF_FINAL_NOV_LENGUA_BALANCEADO.csv", sep = ",")
+
+```
+```{r}
+# Cargar datos
+df_trabajar_lengua <- read.csv("DF_FINAL_NOV_LENGUA_BALANCEADO.csv", sep = ",")
+
+# ============================================
+# 1. PREPARACIÓN Y LIMPIEZA DE DATOS
+# ============================================
+
+# Convertir variable dependiente a factor
+df_trabajar_lengua$Ldesemp_bin <- factor(df_trabajar_lengua$Ldesemp_bin,
+                                         levels = c(0, 1),
+                                         labels = c("No_Vulnerable", "Vulnerable"))
+
+# Verificar
+table(df_trabajar_lengua$Ldesemp_bin)
+```
+
+```{r}
+# ============================================
+# 2. ELIMINAR VARIABLES CON VARIANZA CERCANA A CERO
+# ============================================
+
+# Identificar variables con varianza cercana a cero
+nzv <- nearZeroVar(df_trabajar_lengua, saveMetrics = TRUE)
+print("Variables con varianza cercana a cero:")
+print(nzv[nzv$nzv == TRUE, ])
+
+# Eliminar variables problemáticas
+vars_eliminar <- nearZeroVar(df_trabajar_lengua)
+if(length(vars_eliminar) > 0) {
+  df_limpio <- df_trabajar_lengua[, -vars_eliminar]
+  cat("\nSe eliminaron", length(vars_eliminar), "variables con varianza cercana a cero\n")
+} else {
+  df_limpio <- df_trabajar_lengua
+}
+```
+
+```{r}
+# ============================================
+# 3. ENTRENAMIENTO DEL MODELO
+# ============================================
+
+# Configurar control de entrenamiento
+ctrl <- trainControl(method = "cv",           # Validación cruzada
+                     number = 10,             # 10 folds
+                     summaryFunction = twoClassSummary,
+                     classProbs = TRUE,
+                     savePredictions = "final")
+
+# Entrenar modelo de regresión logística
+modelo_logistico <- train(Ldesemp_bin ~ .,
+                          data = datos_train,
+                          method = "glm",
+                          family = "binomial",
+                          trControl = ctrl,
+                          metric = "ROC")
+
+# Ver resumen del modelo
+print(modelo_logistico)
+summary(modelo_logistico$finalModel)
+
+```
+
+```{r}
+# ============================================
+# 3. ELIMINAR VARIABLES ALTAMENTE CORRELACIONADAS
+# ============================================
+
+# Separar variables numéricas (excluyendo la dependiente)
+vars_numericas <- df_limpio %>% 
+  select(-Ldesemp_bin) %>%
+  select(where(is.numeric))
+
+# Calcular matriz de correlación
+cor_matrix <- cor(vars_numericas, use = "complete.obs")
+
+# Encontrar variables altamente correlacionadas (> 0.90)
+highCorr <- findCorrelation(cor_matrix, cutoff = 0.90)
+
+if(length(highCorr) > 0) {
+  cat("\nSe eliminaron", length(highCorr), "variables altamente correlacionadas\n")
+  vars_mantener <- names(vars_numericas)[-highCorr]
+  
+  # Crear dataset final
+  df_final <- df_limpio %>%
+    select(all_of(vars_mantener), Ldesemp_bin)
+} else {
+  df_final <- df_limpio
+}
+
+cat("\nVariables finales en el modelo:", ncol(df_final) - 1, "\n")
+```
+
+
+```{r}
+# ============================================
+# 4. DIVISIÓN DE DATOS
+# ============================================
+
+indice_train <- createDataPartition(df_final$Ldesemp_bin, 
+                                    p = 0.7, 
+                                    list = FALSE)
+
+datos_train <- df_final[indice_train, ]
+datos_test <- df_final[-indice_train, ]
+
+cat("\nDistribución en entrenamiento:\n")
+print(table(datos_train$Ldesemp_bin))
+cat("\nDistribución en prueba:\n")
+print(table(datos_test$Ldesemp_bin))
+
+```
+
+
+```{r}
+# ============================================
+# 5. ENTRENAMIENTO DEL MODELO
+# ============================================
+
+ctrl <- trainControl(method = "cv",
+                     number = 10,
+                     summaryFunction = twoClassSummary,
+                     classProbs = TRUE,
+                     savePredictions = "final")
+
+modelo_logistico <- train(Ldesemp_bin ~ .,
+                          data = datos_train,
+                          method = "glm",
+                          family = "binomial",
+                          trControl = ctrl,
+                          metric = "ROC")
+
+print(modelo_logistico)
+
+```
+```{r}
+# ============================================
+# 6. PREDICCIONES Y EVALUACIÓN
+# ============================================
+
+predicciones <- predict(modelo_logistico, newdata = datos_test)
+predicciones_prob <- predict(modelo_logistico, newdata = datos_test, type = "prob")
+
+matriz_confusion <- confusionMatrix(predicciones, 
+                                    datos_test$Ldesemp_bin,
+                                    positive = "Vulnerable")
+print(matriz_confusion)
+
+# Métricas
+accuracy <- matriz_confusion$overall["Accuracy"]
+kappa <- matriz_confusion$overall["Kappa"]
+sensibilidad <- matriz_confusion$byClass["Sensitivity"]
+especificidad <- matriz_confusion$byClass["Specificity"]
+balanced_accuracy <- matriz_confusion$byClass["Balanced Accuracy"]
+
+cat("\n========== RESUMEN DE MÉTRICAS ==========\n")
+cat("Accuracy:", round(accuracy, 4), "\n")
+cat("Kappa:", round(kappa, 4), "\n")
+cat("Sensibilidad:", round(sensibilidad, 4), "\n")
+cat("Especificidad:", round(especificidad, 4), "\n")
+cat("Balanced Accuracy:", round(balanced_accuracy, 4), "\n")
+```
+```{r}
+# Curva ROC
+roc_obj <- roc(datos_test$Ldesemp_bin, predicciones_prob$Vulnerable)
+auc_value <- auc(roc_obj)
+
+cat("\nAUC:", round(auc_value, 4), "\n")
+
+plot(roc_obj, 
+     main = paste("Curva ROC - Lengua\nAUC =", round(auc_value, 2)),
+     col = "blue",
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")
+```
+
+
+`
+
+```{r}
+# ============================================
+# OPTIMIZACIÓN: REGULARIZACIÓN (GLMNET)
+# ============================================
+
+library(glmnet)
+set.seed(1234)
+
+# Configurar control de entrenamiento
+ctrl_glmnet <- trainControl(
+  method = "cv",
+  number = 10,
+  summaryFunction = twoClassSummary,
+  classProbs = TRUE,
+  savePredictions = "final"
+)
+
+# Definir grid de hiperparámetros
+grid_glmnet <- expand.grid(
+  alpha = seq(0, 1, by = 0.1),  # 0=Ridge, 1=Lasso, intermedio=Elastic Net
+  lambda = 10^seq(-3, 1, length = 20)  # Parámetro de regularización
+)
+
+# Entrenar modelo con regularización
+cat("\nEntrenando modelo con regularización...\n")
+modelo_glmnet <- train(
+  Ldesemp_bin ~ .,
+  data = datos_train,
+  method = "glmnet",
+  trControl = ctrl_glmnet,
+  tuneGrid = grid_glmnet,
+  metric = "ROC"
+)
+
+# Ver mejores hiperparámetros
+print(modelo_glmnet)
+cat("\nMejor alpha:", modelo_glmnet$bestTune$alpha, "\n")
+cat("Mejor lambda:", modelo_glmnet$bestTune$lambda, "\n")
+
+# Gráfico de optimización
+plot(modelo_glmnet)
+```
+
+```{r}
+# Predicciones
+predicciones_glmnet <- predict(modelo_glmnet, newdata = datos_test)
+predicciones_prob_glmnet <- predict(modelo_glmnet, newdata = datos_test, type = "prob")
+
+```
+
+
+```{r}
+# Evaluación
+matriz_confusion_glmnet <- confusionMatrix(
+  predicciones_glmnet,
+  datos_test$Ldesemp_bin,
+  positive = "Vulnerable"
+)
+
+print(matriz_confusion_glmnet)
+
+# Métricas
+accuracy_glmnet <- matriz_confusion_glmnet$overall["Accuracy"]
+sensibilidad_glmnet <- matriz_confusion_glmnet$byClass["Sensitivity"]
+especificidad_glmnet <- matriz_confusion_glmnet$byClass["Specificity"]
+balanced_acc_glmnet <- matriz_confusion_glmnet$byClass["Balanced Accuracy"]
+
+cat("\n========== MODELO REGULARIZADO ==========\n")
+cat("Accuracy:", round(accuracy_glmnet, 4), "\n")
+cat("Sensibilidad:", round(sensibilidad_glmnet, 4), "\n")
+cat("Especificidad:", round(especificidad_glmnet, 4), "\n")
+cat("Balanced Accuracy:", round(balanced_acc_glmnet, 4), "\n")
+```
+```{r}
+# Curva ROC
+roc_glmnet <- roc(datos_test$Ldesemp_bin, predicciones_prob_glmnet$Vulnerable)
+auc_glmnet <- auc(roc_glmnet)
+cat("AUC:", round(auc_glmnet, 4), "\n")
+
+plot(roc_glmnet,
+     main = paste("Curva ROC - Lengua (Regularizado)\nAUC =", round(auc_glmnet, 2)),
+     col = "blue",
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")
+```
+
+
+
+```{r}
+# ============================================
+# 7. ANÁLISIS DE IMPORTANCIA DE VARIABLES
+# ============================================
+
+# OPCIÓN 1: USANDO EL MODELO BÁSICO (GLM)
+# Extraer coeficientes del modelo logístico
+coeficientes <- summary(modelo_logistico$finalModel)$coefficients
+
+# Crear dataframe ordenado por valor absoluto del coeficiente
+importance_glm <- data.frame(
+  Variable = rownames(coeficientes),
+  Coeficiente = coeficientes[, "Estimate"],
+  Error_Std = coeficientes[, "Std. Error"],
+  Z_value = coeficientes[, "z value"],
+  P_value = coeficientes[, "Pr(>|z|)"]
+)
+
+# Calcular importancia absoluta (valor absoluto del coeficiente)
+importance_glm$Importancia_Abs <- abs(importance_glm$Coeficiente)
+
+# Ordenar por importancia
+importance_glm <- importance_glm[order(importance_glm$Importancia_Abs, decreasing = TRUE), ]
+
+# Mostrar top 20 (excluyendo intercepto)
+cat("\n=== TOP 20 VARIABLES - REGRESIÓN LOGÍSTICA ===\n")
+print(head(importance_glm[importance_glm$Variable != "(Intercept)", ], 20))
+
+# GRÁFICO DE IMPORTANCIA (Top 20)
+top20_glm <- head(importance_glm[importance_glm$Variable != "(Intercept)", ], 20)
+
+par(mar = c(5, 10, 4, 2))
+barplot(
+  top20_glm$Importancia_Abs,
+  names.arg = top20_glm$Variable,
+  horiz = TRUE,
+  las = 1,
+  col = ifelse(top20_glm$Coeficiente > 0, "darkred", "darkblue"),
+  main = "Top 20 Variables - Regresión Logística Lengua\n(Importancia = |Coeficiente|)",
+  xlab = "Valor Absoluto del Coeficiente",
+  cex.names = 0.8
+)
+legend("bottomright", 
+       legend = c("Positivo (↑ riesgo)", "Negativo (↓ riesgo)"),
+       fill = c("darkred", "darkblue"),
+       cex = 0.8)
+
+
+# OPCIÓN 2: USANDO EL MODELO REGULARIZADO (GLMNET)
+# Extraer coeficientes del modelo regularizado
+coef_glmnet <- coef(modelo_glmnet$finalModel, 
+                    s = modelo_glmnet$bestTune$lambda)
+
+# Convertir a dataframe
+importance_glmnet <- data.frame(
+  Variable = rownames(coef_glmnet),
+  Coeficiente = as.vector(coef_glmnet)
+)
+
+# Filtrar variables con coeficiente != 0 (LASSO elimina algunas)
+importance_glmnet <- importance_glmnet[importance_glmnet$Coeficiente != 0, ]
+importance_glmnet$Importancia_Abs <- abs(importance_glmnet$Coeficiente)
+importance_glmnet <- importance_glmnet[order(importance_glmnet$Importancia_Abs, decreasing = TRUE), ]
+
+cat("\n=== TOP 20 VARIABLES - MODELO REGULARIZADO ===\n")
+cat("Variables seleccionadas por LASSO/ElasticNet:", nrow(importance_glmnet) - 1, "\n\n")
+print(head(importance_glmnet[importance_glmnet$Variable != "(Intercept)", ], 20))
+
+# GRÁFICO DE IMPORTANCIA REGULARIZADO (Top 20)
+top20_glmnet <- head(importance_glmnet[importance_glmnet$Variable != "(Intercept)", ], 20)
+
+par(mar = c(5, 10, 4, 2))
+barplot(
+  top20_glmnet$Importancia_Abs,
+  names.arg = top20_glmnet$Variable,
+  horiz = TRUE,
+  las = 1,
+  col = ifelse(top20_glmnet$Coeficiente > 0, "darkred", "darkblue"),
+  main = "Top 20 Variables - Modelo Regularizado Lengua\n(Importancia = |Coeficiente|)",
+  xlab = "Valor Absoluto del Coeficiente",
+  cex.names = 0.8
+)
+legend("bottomright", 
+       legend = c("Positivo (↑ riesgo)", "Negativo (↓ riesgo)"),
+       fill = c("darkred", "darkblue"),
+       cex = 0.8)
+
+# Resetear parámetros gráficos
+par(mar = c(5, 4, 4, 2))
+
+# EXPORTAR TABLAS (OPCIONAL)
+write.csv(importance_glm, 
+          "importance_variables_GLM_lengua.csv", 
+          row.names = FALSE)
+
+write.csv(importance_glmnet, 
+          "importance_variables_GLMNET_lengua.csv", 
+          row.names = FALSE)
+
+cat("\n✓ Tablas de importancia guardadas\n")
+```
+

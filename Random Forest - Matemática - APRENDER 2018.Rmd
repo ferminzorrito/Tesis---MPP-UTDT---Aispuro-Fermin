@@ -1,0 +1,206 @@
+---
+title: "Randomforest_mat"
+output: html_document
+date: "2025-11-17"
+---
+
+```{r}
+setwd(choose.dir())
+```
+
+```{r}
+# Librerías básicas
+library(tidyverse)
+library(caret)
+library(randomForest)
+library(pROC)
+
+# Establecer la semilla
+set.seed(1234)
+```
+
+
+```{r}
+df_trabajar_mate <- read.csv("DF_SUBSET_NOVIEMBRE_FINAL.csv", sep = ",")
+```
+
+
+```{r}
+df_trabajar_mate_VALE <- df_trabajar_mate %>%
+  select(-c(Ldesemp_bin, lpondera, mpondera)) 
+```
+
+
+```{r}
+# 2. PREPARAR LOS DATOS
+# ============================================
+
+# Convertir la variable objetivo a factor (CRÍTICO)
+df_trabajar_mate_VALE$Mdesemp_bin <- as.factor(df_trabajar_mate_VALE$Mdesemp_bin)
+
+# Verificar que sea factor
+cat("Clase de la variable objetivo:", class(df_trabajar_mate_VALE$Mdesemp_bin), "\n")
+cat("Niveles:", levels(df_trabajar_mate_VALE$Mdesemp_bin), "\n")
+cat("Distribución:\n")
+print(table(df_trabajar_mate_VALE$Mdesemp_bin))
+
+```
+3. DIVIDIR EN ENTRENAMIENTO Y PRUEBA
+```{r}
+# ============================================
+
+# Crear índices para división 80/20
+trainIndex <- createDataPartition(df_trabajar_mate_VALE$Mdesemp_bin, 
+                                  p = 0.8, 
+                                  list = FALSE, 
+                                  times = 1)
+
+# Crear conjuntos
+train_data <- df_trabajar_mate_VALE[trainIndex, ]
+test_data <- df_trabajar_mate_VALE[-trainIndex, ]
+
+# Verificar distribución
+cat("\n=== DISTRIBUCIÓN EN ENTRENAMIENTO ===\n")
+print(prop.table(table(train_data$Mdesemp_bin)))
+
+cat("\n=== DISTRIBUCIÓN EN PRUEBA ===\n")
+print(prop.table(table(test_data$Mdesemp_bin)))
+```
+
+```{r}
+# 4. ENTRENAR EL MODELO RANDOM FOREST
+# ============================================
+
+cat("\n=== ENTRENANDO MODELO RANDOM FOREST ===\n")
+
+modelo_rf <- randomForest(
+  Mdesemp_bin ~ .,           # Predecir usando todas las variables
+  data = train_data,
+  ntree = 500,               # Número de árboles
+  mtry = sqrt(ncol(train_data) - 1),  # Número de variables por split
+  importance = TRUE,         # Calcular importancia de variables
+  proximity = FALSE,
+  do.trace = 50             # Mostrar progreso cada 50 árboles
+)
+
+```
+
+```{r}
+# Ver resumen del modelo
+print(modelo_rf)
+```
+```{r}
+# 5. HACER PREDICCIONES
+# ============================================
+
+# Predicciones de clase
+predicciones_clase <- predict(modelo_rf, test_data, type = "class")
+
+# Predicciones de probabilidad
+predicciones_prob <- predict(modelo_rf, test_data, type = "prob")
+
+```
+
+```{r}
+# 6. EVALUAR EL MODELO
+# ============================================
+
+# Matriz de confusión
+conf_matrix <- confusionMatrix(
+  predicciones_clase, 
+  test_data$Mdesemp_bin,
+  positive = levels(test_data$Mdesemp_bin)[2]  # El segundo nivel (usualmente "1")
+)
+
+cat("\n=== MATRIZ DE CONFUSIÓN ===\n")
+print(conf_matrix)
+
+```
+```{r}
+# Extraer métricas principales
+accuracy <- conf_matrix$overall['Accuracy']
+kappa <- conf_matrix$overall['Kappa']
+sensitivity <- conf_matrix$byClass['Sensitivity']
+specificity <- conf_matrix$byClass['Specificity']
+balanced_acc <- conf_matrix$byClass['Balanced Accuracy']
+
+cat("\n=== MÉTRICAS PRINCIPALES ===\n")
+cat("Accuracy:         ", round(accuracy, 4), "\n")
+cat("Kappa:            ", round(kappa, 4), "\n")
+cat("Sensitivity:      ", round(sensitivity, 4), "\n")
+cat("Specificity:      ", round(specificity, 4), "\n")
+cat("Balanced Accuracy:", round(balanced_acc, 4), "\n")
+
+```
+
+```{r}
+# Crear objeto ROC (usar probabilidad de la clase positiva)
+roc_obj <- roc(
+  test_data$Mdesemp_bin, 
+  predicciones_prob[, levels(test_data$Mdesemp_bin)[2]]
+)
+
+# Calcular AUC
+auc_value <- auc(roc_obj)
+
+cat("\n=== AUC ===\n")
+cat("AUC:", round(auc_value, 4), "\n")
+
+# Graficar curva ROC
+plot(roc_obj, 
+     main = paste("Curva ROC - Random Forest Matemática\nAUC =", round(auc_value, 4)),
+     col = "blue",
+     lwd = 2,
+     print.auc = TRUE,
+     print.auc.y = 0.4)
+
+```
+
+
+```{r}
+# ============================================
+# . ANÁLISIS DE IMPORTANCIA DE VARIABLES
+# ============================================
+
+# Extraer matriz de importancia
+importance_matrix <- importance(modelo_rf)
+
+# Ver las primeras variables más importantes
+cat("\n=== TOP 20 VARIABLES POR IMPORTANCE ===\n")
+head(importance_matrix[order(importance_matrix[, "MeanDecreaseAccuracy"], decreasing = TRUE), ], 20)
+
+# GRÁFICO DE IMPORTANCIA DE VARIABLES
+# Configurar tamaño de gráfico
+par(mfrow = c(1, 2), mar = c(5, 10, 4, 2))
+
+# Gráfico 1: MeanDecreaseAccuracy (Top 20)
+varImpPlot(modelo_rf, 
+           type = 1,  # MeanDecreaseAccuracy
+           n.var = 20,
+           main = "Top 20 Variables\nRandom Forest Matemática\n(MeanDecreaseAccuracy)",
+           cex = 0.8)
+
+# Gráfico 2: MeanDecreaseGini (Top 20)
+varImpPlot(modelo_rf, 
+           type = 2,  # MeanDecreaseGini
+           n.var = 20,
+           main = "Top 20 Variables\nRandom Forest Matemática\n(MeanDecreaseGini)",
+           cex = 0.8)
+
+# Resetear parámetros gráficos
+par(mfrow = c(1, 1))
+
+# EXPORTAR TABLA DE IMPORTANCIA (OPCIONAL)
+# Crear dataframe con importancia ordenada
+importance_df <- as.data.frame(importance_matrix)
+importance_df$Variable <- rownames(importance_df)
+importance_df <- importance_df[order(importance_df$MeanDecreaseAccuracy, decreasing = TRUE), ]
+
+# Guardar top 50 variables
+write.csv(importance_df[1:50, ], 
+          "importance_variables_RF_matematica.csv", 
+          row.names = FALSE)
+
+cat("\n✓ Tabla de importancia guardada en: importance_variables_RF_matematica.csv\n")
+```
+

@@ -1,0 +1,508 @@
+---
+title: "xgboost lengua"
+output: html_document
+date: "2025-11-24"
+---
+
+Vamos con el XGBOOST DE lengua 
+```{r}
+setwd(choose.dir())
+```
+
+```{r}
+library(dplyr
+        )
+library(xgboost)
+library(pROC)
+library(caret)
+```
+
+
+```{r}
+df_trabajar_lengua <- read.csv("DF_FINAL_NOV_LENGUA_BALANCEADO.csv", sep = ",")
+```
+
+
+```{r}
+df_trabajar_lengua_VALE <- df_trabajar_lengua  
+```
+
+
+
+
+```{r}
+# ============================================
+# 2. PREPARAR LOS DATOS
+# ============================================
+
+# Separar variable dependiente (Y) de las independientes (X)
+X <- df_trabajar_lengua_VALE %>% 
+  select(-Ldesemp_bin)  # Todas las variables EXCEPTO la dependiente
+
+Y <- df_trabajar_lengua_VALE$Ldesemp_bin  # Variable a predecir
+
+# Convertir Y a numérico (0 y 1) si no lo está ya
+Y <- as.numeric(as.character(Y))
+```
+
+```{r}
+# ============================================
+# 3. DIVIDIR EN ENTRENAMIENTO Y PRUEBA
+# ============================================
+set.seed(1234)  # Para reproducibilidad
+
+```
+
+
+```{r}
+# Crear índices para división 80/20 (puedes ajustar el porcentaje)
+trainIndex <- createDataPartition(Y, p = 0.8, list = FALSE)
+
+# Conjunto de entrenamiento
+X_train <- X[trainIndex, ]
+Y_train <- Y[trainIndex]
+
+# Conjunto de prueba
+X_test <- X[-trainIndex, ]
+Y_test <- Y[-trainIndex]
+```
+
+```{r}
+# Calcular el peso para balancear las clases
+cat("\n=== ANÁLISIS DE DESBALANCE ===\n")
+table_train <- table(Y_train)
+print(table_train)
+cat("Proporción:", prop.table(table_train), "\n")
+
+# Calcular scale_pos_weight
+scale_pos_weight <- sum(Y_train == 0) / sum(Y_train == 1)
+cat("Scale pos weight:", scale_pos_weight, "\n")
+
+```
+
+
+```{r}
+# 4. CONVERTIR A FORMATO XGBOOST (DMatrix)
+# ============================================
+# XGBoost requiere un formato especial llamado DMatrix
+# Convertir X_train y X_test a numérico
+X_train_num <- model.matrix(~ . - 1, data = X_train)
+X_test_num <- model.matrix(~ . - 1, data = X_test)
+
+# ASEGURAR QUE X_test_num TENGA LAS MISMAS COLUMNAS QUE X_train_num
+# Esto es crucial si hay categorías que aparecen en train pero no en test (o viceversa)
+missing_cols <- setdiff(colnames(X_train_num), colnames(X_test_num))
+for(col in missing_cols) {
+  X_test_num <- cbind(X_test_num, 0)
+  colnames(X_test_num)[ncol(X_test_num)] <- col
+}
+
+# Ordenar columnas en el mismo orden
+X_test_num <- X_test_num[, colnames(X_train_num)]
+
+# Crear DMatrix
+dtrain <- xgb.DMatrix(data = X_train_num, label = Y_train)
+dtest <- xgb.DMatrix(data = X_test_num, label = Y_test)
+```
+
+
+```{r}
+# ============================================
+# 5. ENTRENAR EL MODELO XGBOOST
+# ============================================
+
+# Parámetros del modelo
+params <- list(
+  objective = "binary:logistic",
+  eval_metric = "auc",
+  max_depth = 6,
+  eta = 0.3,
+  subsample = 0.8,
+  colsample_bytree = 0.8,
+  scale_pos_weight = scale_pos_weight  # ¡AGREGAR ESTO!
+)
+
+# Entrenar el modelo
+modelo_xgb <- xgb.train(
+  params = params,
+  data = dtrain,
+  nrounds = 100,                   # Número de árboles (iteraciones)
+  watchlist = list(train = dtrain, test = dtest),  # Para ver el progreso
+  early_stopping_rounds = 10,      # Detiene si no mejora en 10 iteraciones
+  verbose = 1                      # Muestra progreso
+)
+```
+
+
+
+```{r}
+# ============================================
+# 6. HACER PREDICCIONES
+# ============================================
+
+# Predicciones en el conjunto de prueba (probabilidades)
+predicciones_prob <- predict(modelo_xgb, dtest)
+
+# Convertir probabilidades a clases (0 o 1) usando umbral 0.5
+predicciones_clase <- ifelse(predicciones_prob > 0.5, 1, 0)
+```
+
+
+
+```{r}
+# ============================================
+# 7. EVALUAR EL MODELO
+# ============================================
+
+# Asegurar que test tenga las mismas columnas que train
+X_test_num <- X_test_num[, colnames(X_train_num)]
+
+# Ahora predecir
+predicciones_prob <- predict(modelo_xgb, dtest)
+predicciones_clase <- ifelse(predicciones_prob > 0.5, 1, 0)
+
+# Matriz de confusión
+cat("\n=== MATRIZ DE CONFUSIÓN ===\n")
+conf_matrix <- table(Real = Y_test, Predicho = predicciones_clase)
+print(conf_matrix)
+
+# Métricas de evaluación
+cat("\n=== MÉTRICAS DE EVALUACIÓN ===\n")
+accuracy <- sum(diag(conf_matrix)) / sum(conf_matrix)
+sensitivity <- conf_matrix[2,2] / sum(conf_matrix[2,])  # Recall clase 1
+specificity <- conf_matrix[1,1] / sum(conf_matrix[1,])  # Recall clase 0
+precision <- conf_matrix[2,2] / sum(conf_matrix[,2])    # Precisión clase 1
+
+cat("Accuracy:", round(accuracy * 100, 2), "%\n")
+cat("Sensitivity (Recall):", round(sensitivity * 100, 2), "%\n")
+cat("Specificity:", round(specificity * 100, 2), "%\n")
+cat("Precision:", round(precision * 100, 2), "%\n")
+```
+
+
+
+```{r}
+# Curva ROC y AUC
+roc_obj <- roc(Y_test, predicciones_prob)
+auc_value <- auc(roc_obj)
+
+cat("\n=== RESULTADOS ===\n")
+cat("AUC:", round(auc_value, 4), "\n")
+
+# Graficar curva ROC
+plot(roc_obj, 
+     main = paste("Curva ROC - XGBoost\nAUC =", round(auc_value, 2)),
+     col = "blue", 
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")  # Línea de referencia
+```
+
+
+
+
+
+
+
+```{r}
+# ============================================
+# XGBOOST OPTIMIZADO PARA LENGUA
+# ============================================
+
+library(xgboost)
+library(caret)
+library(pROC)
+library(dplyr)
+
+# 1. CARGAR DATOS
+df_lengua_opt <- read.csv("DF_FINAL_NOV_LENGUA_BALANCEADO.csv", sep = ",")
+
+# 2. PREPARAR LOS DATOS
+X_opt <- df_lengua_opt %>% 
+  select(-Ldesemp_bin)
+Y_opt <- df_lengua_opt$Ldesemp_bin
+Y_opt <- as.numeric(as.character(Y_opt))
+
+# 3. DIVIDIR EN ENTRENAMIENTO Y PRUEBA
+set.seed(1234)
+trainIndex_opt <- createDataPartition(Y_opt, p = 0.8, list = FALSE)
+
+X_train_opt <- X_opt[trainIndex_opt, ]
+Y_train_opt <- Y_opt[trainIndex_opt]
+X_test_opt <- X_opt[-trainIndex_opt, ]
+Y_test_opt <- Y_opt[-trainIndex_opt]
+
+# Calcular scale_pos_weight
+cat("\n=== ANÁLISIS DE DESBALANCE ===\n")
+table_train_opt <- table(Y_train_opt)
+print(table_train_opt)
+cat("Proporción:", prop.table(table_train_opt), "\n")
+scale_pos_weight_opt <- sum(Y_train_opt == 0) / sum(Y_train_opt == 1)
+cat("Scale pos weight:", scale_pos_weight_opt, "\n")
+
+# 4. CONVERTIR A FORMATO XGBOOST
+X_train_num_opt <- model.matrix(~ . - 1, data = X_train_opt)
+X_test_num_opt <- model.matrix(~ . - 1, data = X_test_opt)
+
+# Asegurar mismas columnas
+missing_cols_opt <- setdiff(colnames(X_train_num_opt), colnames(X_test_num_opt))
+for(col in missing_cols_opt) {
+  X_test_num_opt <- cbind(X_test_num_opt, 0)
+  colnames(X_test_num_opt)[ncol(X_test_num_opt)] <- col
+}
+X_test_num_opt <- X_test_num_opt[, colnames(X_train_num_opt)]
+
+dtrain_opt <- xgb.DMatrix(data = X_train_num_opt, label = Y_train_opt)
+dtest_opt <- xgb.DMatrix(data = X_test_num_opt, label = Y_test_opt)
+```
+```{r}
+# 5. DEFINIR GRILLA DE HIPERPARÁMETROS
+param_grid_opt <- expand.grid(
+  max_depth = c(3, 6, 9),
+  eta = c(0.01, 0.1, 0.3),
+  subsample = c(0.6, 0.8, 1.0),
+  colsample_bytree = c(0.6, 0.8, 1.0),
+  min_child_weight = c(1, 3, 5)
+)
+
+cat("\n=== INICIANDO BÚSQUEDA DE HIPERPARÁMETROS ===\n")
+cat("Total de combinaciones:", nrow(param_grid_opt), "\n\n")
+```
+
+```{r}
+# 6. BÚSQUEDA DE HIPERPARÁMETROS
+resultados_opt <- data.frame()
+
+for(i in 1:nrow(param_grid_opt)) {
+  
+  cat("Probando combinación", i, "de", nrow(param_grid_opt), "\n")
+  
+  params_temp <- list(
+    objective = "binary:logistic",
+    eval_metric = "auc",
+    max_depth = param_grid_opt$max_depth[i],
+    eta = param_grid_opt$eta[i],
+    subsample = param_grid_opt$subsample[i],
+    colsample_bytree = param_grid_opt$colsample_bytree[i],
+    min_child_weight = param_grid_opt$min_child_weight[i],
+    scale_pos_weight = scale_pos_weight_opt
+  )
+  
+  set.seed(1234)
+  modelo_temp <- xgb.train(
+    params = params_temp,
+    data = dtrain_opt,
+    nrounds = 100,
+    watchlist = list(train = dtrain_opt, test = dtest_opt),
+    early_stopping_rounds = 10,
+    verbose = 0
+  )
+  
+  # Predicciones
+  pred_prob_temp <- predict(modelo_temp, dtest_opt)
+  pred_clase_temp <- ifelse(pred_prob_temp > 0.5, 1, 0)
+  
+  # Métricas
+  conf_matrix_temp <- table(Real = Y_test_opt, Predicho = pred_clase_temp)
+  accuracy_temp <- sum(diag(conf_matrix_temp)) / sum(conf_matrix_temp)
+  sensitivity_temp <- conf_matrix_temp[2,2] / sum(conf_matrix_temp[2,])
+  specificity_temp <- conf_matrix_temp[1,1] / sum(conf_matrix_temp[1,])
+  precision_temp <- conf_matrix_temp[2,2] / sum(conf_matrix_temp[,2])
+  
+  roc_temp <- roc(Y_test_opt, pred_prob_temp, quiet = TRUE)
+  auc_temp <- auc(roc_temp)
+  
+  # Guardar resultados
+  resultados_opt <- rbind(resultados_opt, data.frame(
+    combinacion = i,
+    max_depth = param_grid_opt$max_depth[i],
+    eta = param_grid_opt$eta[i],
+    subsample = param_grid_opt$subsample[i],
+    colsample_bytree = param_grid_opt$colsample_bytree[i],
+    min_child_weight = param_grid_opt$min_child_weight[i],
+    accuracy = accuracy_temp,
+    sensitivity = sensitivity_temp,
+    specificity = specificity_temp,
+    precision = precision_temp,
+    auc = auc_temp,
+    nrounds = modelo_temp$best_iteration
+  ))
+}
+
+  
+```
+
+```{r}
+# 7. MOSTRAR RESULTADOS
+cat("\n=== RESUMEN DE RESULTADOS ===\n")
+cat("Total de combinaciones probadas:", nrow(resultados_opt), "\n")
+cat("Combinaciones con errores (NA):", sum(is.na(resultados_opt$auc)), "\n\n")
+
+# Filtrar resultados válidos (sin NA)
+resultados_validos_opt <- resultados_opt[!is.na(resultados_opt$auc), ]
+
+cat("=== TOP 10 MEJORES COMBINACIONES (por AUC) ===\n")
+resultados_ordenados_opt <- resultados_validos_opt[order(-resultados_validos_opt$auc), ]
+print(head(resultados_ordenados_opt, 10))
+```
+
+
+
+
+
+```{r}
+# 8. ENTRENAR MODELO FINAL CON MEJORES PARÁMETROS
+mejor_opt <- resultados_ordenados_opt[1, ]
+cat("\n=== MEJOR COMBINACIÓN ===\n")
+print(mejor_opt)
+
+params_final_opt <- list(
+  objective = "binary:logistic",
+  eval_metric = "auc",
+  max_depth = mejor_opt$max_depth,
+  eta = mejor_opt$eta,
+  subsample = mejor_opt$subsample,
+  colsample_bytree = mejor_opt$colsample_bytree,
+  min_child_weight = mejor_opt$min_child_weight,
+  scale_pos_weight = scale_pos_weight_opt
+)
+
+set.seed(1234)
+modelo_final_opt <- xgb.train(
+  params = params_final_opt,
+  data = dtrain_opt,
+  nrounds = mejor_opt$nrounds,
+  watchlist = list(train = dtrain_opt, test = dtest_opt),
+  verbose = 1
+)
+```
+
+
+```{r}
+# 9. EVALUACIÓN FINAL
+pred_prob_final_opt <- predict(modelo_final_opt, dtest_opt)
+pred_clase_final_opt <- ifelse(pred_prob_final_opt > 0.5, 1, 0)
+
+cat("\n=== EVALUACIÓN MODELO FINAL OPTIMIZADO ===\n")
+conf_matrix_final_opt <- table(Real = Y_test_opt, Predicho = pred_clase_final_opt)
+print(conf_matrix_final_opt)
+
+accuracy_final_opt <- sum(diag(conf_matrix_final_opt)) / sum(conf_matrix_final_opt)
+sensitivity_final_opt <- conf_matrix_final_opt[2,2] / sum(conf_matrix_final_opt[2,])
+specificity_final_opt <- conf_matrix_final_opt[1,1] / sum(conf_matrix_final_opt[1,])
+precision_final_opt <- conf_matrix_final_opt[2,2] / sum(conf_matrix_final_opt[,2])
+
+cat("\nAccuracy:", round(accuracy_final_opt * 100, 2), "%\n")
+cat("Sensitivity:", round(sensitivity_final_opt * 100, 2), "%\n")
+cat("Specificity:", round(specificity_final_opt * 100, 2), "%\n")
+cat("Precision:", round(precision_final_opt * 100, 2), "%\n")
+
+roc_final_opt <- roc(Y_test_opt, pred_prob_final_opt)
+cat("AUC:", round(auc(roc_final_opt), 4), "\n")
+```
+
+```{r}
+# 10. CURVA ROC
+plot(roc_final_opt, 
+     main = "Curva ROC - XGBoost Optimizado (Lengua)",
+     col = "blue", 
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")
+legend("bottomright", 
+       legend = paste("AUC =", round(auc(roc_final_opt), 4)),
+       col = "blue", 
+       lwd = 2)
+```
+
+```{r}
+# ============================================
+# 8. ANÁLISIS DE IMPORTANCIA DE VARIABLES
+# ============================================
+
+# MODELO BÁSICO
+cat("\n=== IMPORTANCIA DE VARIABLES - MODELO BÁSICO ===\n")
+
+# Extraer matriz de importancia
+importance_matrix <- xgb.importance(
+  feature_names = colnames(X_train_num),
+  model = modelo_xgb
+)
+
+# Mostrar top 20
+cat("\nTop 20 variables más importantes:\n")
+print(head(importance_matrix, 20))
+
+# GRÁFICO DE IMPORTANCIA (Top 20)
+xgb.plot.importance(
+  importance_matrix = head(importance_matrix, 20),
+  main = "Top 20 Variables - XGBoost Básico Lengua",
+  xlab = "Importancia (Gain)"
+)
+
+# MODELO OPTIMIZADO
+cat("\n=== IMPORTANCIA DE VARIABLES - MODELO OPTIMIZADO ===\n")
+
+# Extraer matriz de importancia del modelo optimizado
+importance_matrix_opt <- xgb.importance(
+  feature_names = colnames(X_train_num_opt),
+  model = modelo_final_opt
+)
+
+# Mostrar top 20
+cat("\nTop 20 variables más importantes (modelo optimizado):\n")
+print(head(importance_matrix_opt, 20))
+
+# GRÁFICO DE IMPORTANCIA (Top 20)
+xgb.plot.importance(
+  importance_matrix = head(importance_matrix_opt, 20),
+  main = "Top 20 Variables - XGBoost Optimizado Lengua",
+  xlab = "Importancia (Gain)"
+)
+
+# COMPARACIÓN: Variables comunes en ambos tops
+top20_basico <- head(importance_matrix, 20)$Feature
+top20_optimizado <- head(importance_matrix_opt, 20)$Feature
+
+vars_comunes <- intersect(top20_basico, top20_optimizado)
+
+cat("\n=== VARIABLES COMUNES EN AMBOS MODELOS ===\n")
+cat("Variables que aparecen en top 20 de ambos modelos:", length(vars_comunes), "\n")
+if(length(vars_comunes) > 0) {
+  print(vars_comunes)
+}
+
+# EXPORTAR TABLAS DE IMPORTANCIA
+write.csv(importance_matrix, 
+          "importance_xgboost_basico_lengua.csv", 
+          row.names = FALSE)
+
+write.csv(importance_matrix_opt, 
+          "importance_xgboost_optimizado_lengua.csv", 
+          row.names = FALSE)
+
+cat("\n✓ Tablas de importancia guardadas\n")
+
+# GRÁFICO COMPARATIVO (OPCIONAL)
+# Crear dataframe comparativo de las top 10 en cada modelo
+top10_basico <- head(importance_matrix, 10)
+top10_optimizado <- head(importance_matrix_opt, 10)
+
+# Agregar identificador de modelo
+top10_basico$Modelo <- "Básico"
+top10_optimizado$Modelo <- "Optimizado"
+
+# Combinar
+comparacion <- rbind(top10_basico, top10_optimizado)
+
+# Gráfico comparativo (requiere ggplot2)
+library(ggplot2)
+
+ggplot(comparacion, aes(x = reorder(Feature, Gain), y = Gain, fill = Modelo)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  coord_flip() +
+  labs(title = "Comparación Top 10 Variables - XGBoost Lengua",
+       x = "Variable",
+       y = "Importancia (Gain)") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+

@@ -1,0 +1,815 @@
+---
+title: "XGBOOST MATE"
+output: html_document
+date: "2025-11-17"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+Vamos con el XGBOOST DE MATEMATICA 
+```{r}
+setwd(choose.dir())
+```
+
+```{r}
+library(dplyr
+        )
+```
+
+
+```{r}
+df_trabajar_mate <- read.csv("DF_SUBSET_NOVIEMBRE_FINAL.csv", sep = ",")
+```
+
+
+```{r}
+df_trabajar_mate_VALE <- df_trabajar_mate %>%
+  select(-c(Ldesemp_bin, lpondera, mpondera)) 
+```
+
+Vamos a sacar las variables relacionadas a lengua (la que apunto a predecir, Ldesemp_bin), el ponderador que pone el ministerio para ambos casos.
+
+
+
+
+AHORA SI, XGBOOST.
+
+```{r}
+# Instalar/cargar librerías
+if(!require(xgboost)) install.packages("xgboost")
+if(!require(pROC)) install.packages("pROC")
+```
+```{r}
+library(xgboost)
+library(pROC)
+library(caret)
+```
+
+
+```{r}
+# ============================================
+# 2. PREPARAR LOS DATOS
+# ============================================
+
+# Separar variable dependiente (Y) de las independientes (X)
+X <- df_trabajar_mate_VALE %>% 
+  select(-Mdesemp_bin)  # Todas las variables EXCEPTO la dependiente
+
+Y <- df_trabajar_mate_VALE$Mdesemp_bin  # Variable a predecir
+
+# Convertir Y a numérico (0 y 1) si no lo está ya
+Y <- as.numeric(as.character(Y))
+```
+
+```{r}
+# ============================================
+# 3. DIVIDIR EN ENTRENAMIENTO Y PRUEBA
+# ============================================
+set.seed(1234)  # Para reproducibilidad
+
+```
+
+
+```{r}
+# Crear índices para división 80/20 (puedes ajustar el porcentaje)
+trainIndex <- createDataPartition(Y, p = 0.8, list = FALSE)
+
+# Conjunto de entrenamiento
+X_train <- X[trainIndex, ]
+Y_train <- Y[trainIndex]
+
+# Conjunto de prueba
+X_test <- X[-trainIndex, ]
+Y_test <- Y[-trainIndex]
+```
+
+```{r}
+# 4. CONVERTIR A FORMATO XGBOOST (DMatrix)
+# ============================================
+# XGBoost requiere un formato especial llamado DMatrix
+
+dtrain <- xgb.DMatrix(data = as.matrix(X_train), label = Y_train)
+dtest <- xgb.DMatrix(data = as.matrix(X_test), label = Y_test)
+```
+
+
+```{r}
+# ============================================
+# 5. ENTRENAR EL MODELO XGBOOST
+# ============================================
+
+# Parámetros del modelo
+params <- list(
+  objective = "binary:logistic",  # Para clasificación binaria
+  eval_metric = "auc",             # Métrica de evaluación (AUC)
+  max_depth = 6,                   # Profundidad máxima de árboles
+  eta = 0.3,                       # Tasa de aprendizaje (learning rate)
+  subsample = 0.8,                 # Fracción de datos para cada árbol
+  colsample_bytree = 0.8           # Fracción de variables para cada árbol
+)
+
+# Entrenar el modelo
+modelo_xgb <- xgb.train(
+  params = params,
+  data = dtrain,
+  nrounds = 100,                   # Número de árboles (iteraciones)
+  watchlist = list(train = dtrain, test = dtest),  # Para ver el progreso
+  early_stopping_rounds = 10,      # Detiene si no mejora en 10 iteraciones
+  verbose = 1                      # Muestra progreso
+)
+```
+```{r}
+# ============================================
+# 6. HACER PREDICCIONES
+# ============================================
+
+# Predicciones en el conjunto de prueba (probabilidades)
+predicciones_prob <- predict(modelo_xgb, dtest)
+
+# Convertir probabilidades a clases (0 o 1) usando umbral 0.5
+predicciones_clase <- ifelse(predicciones_prob > 0.5, 1, 0)
+```
+
+
+
+```{r}
+# ============================================
+# 7. EVALUAR EL MODELO
+# ============================================
+
+# Matriz de confusión
+conf_matrix <- confusionMatrix(
+  factor(predicciones_clase, levels = c(0, 1)),
+  factor(Y_test, levels = c(0, 1)),
+  positive = "1"
+)
+print(conf_matrix)
+```
+```{r}
+# Curva ROC y AUC
+roc_obj <- roc(Y_test, predicciones_prob)
+auc_value <- auc(roc_obj)
+
+cat("\n=== RESULTADOS ===\n")
+cat("AUC:", round(auc_value, 4), "\n")
+
+# Graficar curva ROC
+plot(roc_obj, 
+     main = paste("Curva ROC - XGBoost\nAUC =", round(auc_value, 2)),
+     col = "blue", 
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")  # Línea de referencia
+```
+XGBOOST OPTIMIZADO
+
+```{r}
+# ============================================
+# 1. PREPARAR LOS DATOS (igual que antes)
+# ============================================
+
+# Separar variable dependiente (Y) de las independientes (X)
+X <- df_trabajar_mate_VALE %>% 
+  select(-Mdesemp_bin)
+
+Y <- df_trabajar_mate_VALE$Mdesemp_bin
+
+# Convertir Y a numérico (0 y 1)
+Y <- as.numeric(as.character(Y))
+```
+
+
+```{r}
+# ============================================
+# 2. DIVIDIR EN ENTRENAMIENTO Y PRUEBA
+# ============================================
+set.seed(1234)
+
+trainIndex <- createDataPartition(Y, p = 0.8, list = FALSE)
+
+X_train <- X[trainIndex, ]
+Y_train <- Y[trainIndex]
+
+X_test <- X[-trainIndex, ]
+Y_test <- Y[-trainIndex]
+```
+
+```{r}
+# ============================================
+# 3. CONVERTIR A FORMATO XGBOOST
+# ============================================
+dtrain <- xgb.DMatrix(data = as.matrix(X_train), label = Y_train)
+dtest <- xgb.DMatrix(data = as.matrix(X_test), label = Y_test)
+
+```
+
+```{r}
+# ============================================
+# 4. PARÁMETROS OPTIMIZADOS (REGULARIZADOS)
+# ============================================
+
+params_optimizado <- list(
+  objective = "binary:logistic",
+  eval_metric = "auc",
+  max_depth = 3,              # MÁS BAJO - árboles más simples
+  eta = 0.1,                  # MÁS BAJO - aprendizaje más lento
+  subsample = 0.7,            # Usar 70% de datos por árbol
+  colsample_bytree = 0.7,     # Usar 70% de variables por árbol
+  min_child_weight = 5,       # Evita divisiones en pocos casos
+  gamma = 1,                  # Penalización por complejidad
+  lambda = 1,                 # Regularización L2
+  alpha = 0.5                 # Regularización L1
+)
+
+```
+
+```{r}
+# ============================================
+# 5. ENTRENAR MODELO OPTIMIZADO
+# ============================================
+
+cat("\n=== ENTRENANDO MODELO XGBOOST OPTIMIZADO ===\n")
+
+modelo_xgb_optimizado <- xgb.train(
+  params = params_optimizado,
+  data = dtrain,
+  nrounds = 200,              # Más iteraciones con eta bajo
+  watchlist = list(train = dtrain, test = dtest),
+  early_stopping_rounds = 20, # Detiene si no mejora en 20 iteraciones
+  verbose = 1,
+  print_every_n = 10          # Muestra progreso cada 10 iteraciones
+)
+```
+
+```{r}
+# ============================================
+# 6. HACER PREDICCIONES CON MODELO OPTIMIZADO
+# ============================================
+
+# Predicciones en el conjunto de prueba (probabilidades)
+predicciones_prob_opt <- predict(modelo_xgb_optimizado, dtest)
+
+# Convertir probabilidades a clases (0 o 1)
+predicciones_clase_opt <- ifelse(predicciones_prob_opt > 0.5, 1, 0)
+```
+
+```{r}
+# ============================================
+# 7. EVALUAR EL MODELO OPTIMIZADO
+# ============================================
+
+# Matriz de confusión
+conf_matrix_opt <- confusionMatrix(
+  factor(predicciones_clase_opt, levels = c(0, 1)),
+  factor(Y_test, levels = c(0, 1)),
+  positive = "1"
+)
+
+cat("\n")
+cat("========================================\n")
+cat("   RESULTADOS MODELO XGBOOST OPTIMIZADO\n")
+cat("========================================\n")
+print(conf_matrix_opt)
+
+
+```
+```{r}
+# Curva ROC y AUC
+roc_obj_opt <- roc(Y_test, predicciones_prob_opt)
+auc_value_opt <- auc(roc_obj_opt)
+
+cat("\n=== MÉTRICAS CLAVE ===\n")
+cat("AUC:              ", round(auc_value_opt, 4), "\n")
+cat("Accuracy:         ", round(conf_matrix_opt$overall['Accuracy'], 4), "\n")
+cat("Kappa:            ", round(conf_matrix_opt$overall['Kappa'], 4), "\n")
+cat("Sensitivity:      ", round(conf_matrix_opt$byClass['Sensitivity'], 4), "\n")
+cat("Specificity:      ", round(conf_matrix_opt$byClass['Specificity'], 4), "\n")
+cat("Balanced Accuracy:", round(conf_matrix_opt$byClass['Balanced Accuracy'], 4), "\n")
+
+# Graficar curva ROC
+plot(roc_obj_opt, 
+     main = paste("Curva ROC - XGBoost Optimizado\nAUC =", round(auc_value_opt, 3)),
+     col = "darkgreen", 
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")
+grid()
+```
+Vamos a probar mejorar los hiperaparámetros
+
+```{r}
+# ============================================
+# BÚSQUEDA RÁPIDA DE MEJORES HIPERPARÁMETROS
+# ============================================
+
+cat("\n=== PROBANDO DIFERENTES CONFIGURACIONES ===\n\n")
+
+# Configuraciones a probar
+configs <- list(
+  # Config 1: MUY conservadora (más simple)
+  list(nombre = "Conservadora",
+       max_depth = 2, 
+       eta = 0.05, 
+       subsample = 0.6, 
+       min_child_weight = 10,
+       gamma = 2),
+  
+  # Config 2: Moderada (balance)
+  list(nombre = "Moderada",
+       max_depth = 4, 
+       eta = 0.15, 
+       subsample = 0.8, 
+       min_child_weight = 3,
+       gamma = 0.5),
+  
+  # Config 3: Más flexible (menos regularización)
+  list(nombre = "Flexible",
+       max_depth = 5, 
+       eta = 0.2, 
+       subsample = 0.85, 
+       min_child_weight = 1,
+       gamma = 0)
+)
+
+resultados_configs <- list()
+
+for(i in seq_along(configs)) {
+  config <- configs[[i]]
+  
+  cat("-------------------------------------------\n")
+  cat("Probando configuración:", config$nombre, "\n")
+  cat("-------------------------------------------\n")
+  
+  params_temp <- list(
+    objective = "binary:logistic",
+    eval_metric = "auc",
+    max_depth = config$max_depth,
+    eta = config$eta,
+    subsample = config$subsample,
+    min_child_weight = config$min_child_weight,
+    gamma = config$gamma,
+    colsample_bytree = 0.7,
+    lambda = 1,
+    alpha = 0.5
+  )
+  
+  modelo_temp <- xgb.train(
+    params = params_temp,
+    data = dtrain,
+    nrounds = 250,
+    watchlist = list(train = dtrain, test = dtest),
+    early_stopping_rounds = 25,
+    verbose = 0
+  )
+  
+  # Predicciones
+  pred_prob_temp <- predict(modelo_temp, dtest)
+  pred_clase_temp <- ifelse(pred_prob_temp > 0.5, 1, 0)
+  
+  # Métricas
+  conf_temp <- confusionMatrix(
+    factor(pred_clase_temp, levels = c(0, 1)),
+    factor(Y_test, levels = c(0, 1)),
+    positive = "1"
+  )
+  
+  roc_temp <- roc(Y_test, pred_prob_temp)
+  auc_temp <- auc(roc_temp)
+  
+  # Guardar resultados
+  resultados_configs[[i]] <- list(
+    nombre = config$nombre,
+    params = config,
+    modelo = modelo_temp,
+    conf_matrix = conf_temp,
+    auc = auc_temp,
+    accuracy = conf_temp$overall['Accuracy'],
+    kappa = conf_temp$overall['Kappa'],
+    sensitivity = conf_temp$byClass['Sensitivity'],
+    specificity = conf_temp$byClass['Specificity']
+  )
+  
+  # Mostrar resultados
+  cat("AUC:        ", round(auc_temp, 4), "\n")
+  cat("Accuracy:   ", round(conf_temp$overall['Accuracy'], 4), "\n")
+  cat("Kappa:      ", round(conf_temp$overall['Kappa'], 4), "\n")
+  cat("Sensitivity:", round(conf_temp$byClass['Sensitivity'], 4), "\n")
+  cat("Specificity:", round(conf_temp$byClass['Specificity'], 4), "\n\n")
+}
+
+# ============================================
+# ENCONTRAR LA MEJOR CONFIGURACIÓN
+# ============================================
+
+cat("\n")
+cat("========================================\n")
+cat("       RESUMEN DE CONFIGURACIONES\n")
+cat("========================================\n\n")
+
+for(i in seq_along(resultados_configs)) {
+  res <- resultados_configs[[i]]
+  cat(sprintf("%-15s | AUC: %.4f | Acc: %.4f | Kappa: %.4f\n", 
+              res$nombre, res$auc, res$accuracy, res$kappa))
+}
+
+# Identificar el mejor por AUC
+mejor_idx <- which.max(sapply(resultados_configs, function(x) x$auc))
+mejor_config <- resultados_configs[[mejor_idx]]
+
+cat("\n")
+cat("========================================\n")
+cat("         MEJOR CONFIGURACIÓN\n")
+cat("========================================\n")
+cat("Nombre:     ", mejor_config$nombre, "\n")
+cat("AUC:        ", round(mejor_config$auc, 4), "\n")
+cat("Accuracy:   ", round(mejor_config$accuracy, 4), "\n")
+cat("Kappa:      ", round(mejor_config$kappa, 4), "\n")
+cat("Sensitivity:", round(mejor_config$sensitivity, 4), "\n")
+cat("Specificity:", round(mejor_config$specificity, 4), "\n")
+
+cat("\nParámetros usados:\n")
+print(mejor_config$params)
+
+# Guardar el mejor modelo
+modelo_xgb_mejor <- mejor_config$modelo
+conf_matrix_mejor <- mejor_config$conf_matrix
+
+cat("\n")
+cat("========================================\n")
+cat("   MATRIZ DE CONFUSIÓN - MEJOR MODELO\n")
+cat("========================================\n")
+print(conf_matrix_mejor)
+
+# Graficar ROC del mejor
+plot(roc(Y_test, predict(modelo_xgb_mejor, dtest)), 
+     main = paste("Curva ROC - XGBoost", mejor_config$nombre, 
+                  "\nAUC =", round(mejor_config$auc, 3)),
+     col = "darkgreen", 
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")
+grid()
+
+# Importancia de variables del mejor modelo
+cat("\n=== TOP 10 VARIABLES - MEJOR MODELO ===\n")
+importancia_mejor <- xgb.importance(model = modelo_xgb_mejor)
+print(head(importancia_mejor, 10))
+
+xgb.plot.importance(importancia_mejor[1:10], 
+                    main = paste("Variables Importantes - Configuración", 
+                                mejor_config$nombre))
+```
+
+
+CIERRE DEL SCRIPT, POR LAS PRUEBAS, ELEGIMOS EL MODELO CON CONFIGURACION MODERADA. ESTE ES EL CODIGO FINAL, VÁLIDO DEL MEJOR XGBOOST.
+
+
+```{r}
+# ============================================
+# 1. PREPARAR LOS DATOS
+# ============================================
+
+# Separar variable dependiente (Y) de las independientes (X)
+X <- df_trabajar_mate_VALE %>% 
+  select(-Mdesemp_bin)
+
+Y <- df_trabajar_mate_VALE$Mdesemp_bin
+
+# Convertir Y a numérico (0 y 1)
+Y <- as.numeric(as.character(Y))
+
+```
+
+
+```{r}
+# ============================================
+# 2. DIVIDIR EN ENTRENAMIENTO Y PRUEBA
+# ============================================
+set.seed(1234)
+
+trainIndex <- createDataPartition(Y, p = 0.8, list = FALSE)
+
+X_train <- X[trainIndex, ]
+Y_train <- Y[trainIndex]
+
+X_test <- X[-trainIndex, ]
+Y_test <- Y[-trainIndex]
+```
+
+```{r}
+# ============================================
+# 3. CONVERTIR A FORMATO XGBOOST
+# ============================================
+dtrain <- xgb.DMatrix(data = as.matrix(X_train), label = Y_train)
+dtest <- xgb.DMatrix(data = as.matrix(X_test), label = Y_test)
+
+```
+
+```{r}
+# ============================================
+# 4. PARÁMETROS ÓPTIMOS - CONFIGURACIÓN MODERADA
+# ============================================
+
+params_xgb_final <- list(
+  objective = "binary:logistic",
+  eval_metric = "auc",
+  max_depth = 4,              # Profundidad de árboles
+  eta = 0.15,                 # Tasa de aprendizaje
+  subsample = 0.8,            # Fracción de datos por árbol
+  min_child_weight = 3,       # Mínimo peso en nodos hijos
+  gamma = 0.5,                # Penalización por complejidad
+  colsample_bytree = 0.7,     # Fracción de variables por árbol
+  lambda = 1,                 # Regularización L2
+  alpha = 0.5                 # Regularización L1
+)
+
+```
+
+
+```{r}
+
+# 5. ENTRENAR MODELO FINAL
+# ============================================
+
+modelo_xgb_final <- xgb.train(
+  params = params_xgb_final,
+  data = dtrain,
+  nrounds = 250,
+  watchlist = list(train = dtrain, test = dtest),
+  early_stopping_rounds = 25,
+  verbose = 0
+)
+```
+
+
+```{r}
+# 6. PREDICCIONES
+# ============================================
+
+# Probabilidades
+predicciones_xgb_prob <- predict(modelo_xgb_final, dtest)
+
+# Clases (0 o 1)
+predicciones_xgb_clase <- ifelse(predicciones_xgb_prob > 0.5, 1, 0)
+```
+
+
+```{r}
+# ============================================
+# 7. EVALUACIÓN DEL MODELO
+# ============================================
+
+# Matriz de confusión
+conf_matrix_xgb <- confusionMatrix(
+  factor(predicciones_xgb_clase, levels = c(0, 1)),
+  factor(Y_test, levels = c(0, 1)),
+  positive = "1"
+)
+
+```
+
+
+
+```{r}
+# Curva ROC y AUC
+roc_xgb <- roc(Y_test, predicciones_xgb_prob)
+auc_xgb <- auc(roc_xgb)
+
+```
+
+```{r}
+# ============================================
+# 8. RESULTADOS
+# ============================================
+
+cat("\n")
+cat("========================================\n")
+cat("   MODELO XGBOOST FINAL - MATEMÁTICA\n")
+cat("========================================\n")
+print(conf_matrix_xgb)
+
+cat("\n=== MÉTRICAS PRINCIPALES ===\n")
+cat("AUC:              ", round(auc_xgb, 4), "\n")
+cat("Accuracy:         ", round(conf_matrix_xgb$overall['Accuracy'], 4), "\n")
+cat("Kappa:            ", round(conf_matrix_xgb$overall['Kappa'], 4), "\n")
+cat("Sensitivity:      ", round(conf_matrix_xgb$byClass['Sensitivity'], 4), "\n")
+cat("Specificity:      ", round(conf_matrix_xgb$byClass['Specificity'], 4), "\n")
+cat("Balanced Accuracy:", round(conf_matrix_xgb$byClass['Balanced Accuracy'], 4), "\n")
+cat("========================================\n")
+
+```
+```{r}
+# ============================================
+# 9. VISUALIZACIONES
+# ============================================
+
+# Curva ROC
+plot(roc_xgb, 
+     main = paste("Curva ROC - XGBoost Matemática\nAUC =", round(auc_xgb, 3)),
+     col = "darkgreen", 
+     lwd = 2)
+abline(a = 0, b = 1, lty = 2, col = "red")
+grid()
+
+# Importancia de variables
+importancia_xgb <- xgb.importance(model = modelo_xgb_final)
+
+cat("\n=== TOP 10 VARIABLES MÁS IMPORTANTES ===\n")
+print(head(importancia_xgb, 10))
+
+xgb.plot.importance(importancia_xgb[1:10], 
+                    main = "Top 10 Variables - XGBoost Matemática")
+```
+
+```{r}
+# ============================================
+# GRÁFICO DE MATRIZ DE CONFUSIÓN - XGBOOST
+# ============================================
+
+# Extraer valores de la matriz
+matriz <- conf_matrix_xgb$table
+
+# Crear gráfico de matriz de confusión
+plot(1, type = "n", xlim = c(0, 2), ylim = c(0, 2), 
+     xlab = "", ylab = "", xaxt = "n", yaxt = "n",
+     main = "Matriz de Confusión - XGBoost Matemática")
+
+# Agregar líneas de la cuadrícula
+abline(h = 1, v = 1, lwd = 2)
+
+# Colores de fondo
+col_correctos <- "#4CAF50"    # Verde para correctos
+col_incorrectos <- "#F44336"  # Rojo para incorrectos
+
+rect(0, 1, 1, 2, col = col_correctos, border = NA)    # TN (correcto)
+rect(1, 0, 2, 1, col = col_correctos, border = NA)    # TP (correcto)
+rect(1, 1, 2, 2, col = col_incorrectos, border = NA)  # FN (incorrecto)
+rect(0, 0, 1, 1, col = col_incorrectos, border = NA)  # FP (incorrecto)
+
+# Agregar valores numéricos
+text(0.5, 1.5, matriz[1,1], cex = 3, font = 2, col = "white")  # TN
+text(1.5, 0.5, matriz[2,2], cex = 3, font = 2, col = "white")  # TP
+text(1.5, 1.5, matriz[1,2], cex = 3, font = 2, col = "white")  # FN
+text(0.5, 0.5, matriz[2,1], cex = 3, font = 2, col = "white")  # FP
+
+# Etiquetas de columnas
+text(0.5, 2.15, "No Vulnerable", cex = 0.9, font = 2)
+text(1.5, 2.15, "Vulnerable", cex = 0.9, font = 2)
+
+# Etiquetas de filas
+text(-0.2, 1.5, "No Vuln.", cex = 0.9, font = 2, srt = 90)
+text(-0.2, 0.5, "Vulnerable", cex = 0.9, font = 2, srt = 90)
+
+# Títulos de ejes
+mtext("Predicción", side = 3, line = 2.5, cex = 1, font = 2)
+mtext("Real", side = 2, line = 2.5, cex = 1, font = 2)
+```
+
+```{r}
+# ============================================
+# 10. ANÁLISIS COMPLETO DE IMPORTANCIA DE VARIABLES
+# ============================================
+
+# MODELO BÁSICO (del principio del script)
+cat("\n=== IMPORTANCIA DE VARIABLES - MODELO BÁSICO ===\n")
+
+# Extraer importancia del modelo básico
+importance_basico <- xgb.importance(
+  feature_names = colnames(X_train),
+  model = modelo_xgb
+)
+
+# Mostrar top 20
+cat("\nTop 20 variables más importantes (modelo básico):\n")
+print(head(importance_basico, 20))
+
+# GRÁFICO Top 20 - Modelo Básico
+xgb.plot.importance(
+  importance_matrix = head(importance_basico, 20),
+  main = "Top 20 Variables - XGBoost Básico Matemática",
+  xlab = "Importancia (Gain)"
+)
+
+# MODELO OPTIMIZADO (del medio del script)
+cat("\n=== IMPORTANCIA DE VARIABLES - MODELO OPTIMIZADO ===\n")
+
+# Extraer importancia del modelo optimizado
+importance_optimizado <- xgb.importance(
+  feature_names = colnames(X_train),
+  model = modelo_xgb_optimizado
+)
+
+# Mostrar top 20
+cat("\nTop 20 variables más importantes (modelo optimizado):\n")
+print(head(importance_optimizado, 20))
+
+# GRÁFICO Top 20 - Modelo Optimizado
+xgb.plot.importance(
+  importance_matrix = head(importance_optimizado, 20),
+  main = "Top 20 Variables - XGBoost Optimizado Matemática",
+  xlab = "Importancia (Gain)"
+)
+
+# MODELO FINAL (el que elegiste como mejor)
+cat("\n=== IMPORTANCIA DE VARIABLES - MODELO FINAL (CONFIGURACIÓN MODERADA) ===\n")
+
+# Extraer importancia del modelo final
+importance_final <- xgb.importance(
+  feature_names = colnames(X_train),
+  model = modelo_xgb_final
+)
+
+# Mostrar top 20
+cat("\nTop 20 variables más importantes (modelo final):\n")
+print(head(importance_final, 20))
+
+# GRÁFICO Top 20 - Modelo Final
+xgb.plot.importance(
+  importance_matrix = head(importance_final, 20),
+  main = "Top 20 Variables - XGBoost Final Matemática\n(Configuración Moderada)",
+  xlab = "Importancia (Gain)"
+)
+
+# COMPARACIÓN ENTRE LOS 3 MODELOS
+cat("\n=== COMPARACIÓN ENTRE MODELOS ===\n")
+
+# Variables comunes en top 20 de los 3 modelos
+top20_basico <- head(importance_basico, 20)$Feature
+top20_optimizado <- head(importance_optimizado, 20)$Feature
+top20_final <- head(importance_final, 20)$Feature
+
+# Encontrar variables comunes
+vars_comunes_todos <- Reduce(intersect, list(top20_basico, top20_optimizado, top20_final))
+
+cat("\nVariables que aparecen en top 20 de LOS 3 modelos:", length(vars_comunes_todos), "\n")
+if(length(vars_comunes_todos) > 0) {
+  cat("Variables consistentes:\n")
+  print(vars_comunes_todos)
+}
+
+# Variables comunes entre final y básico
+vars_comunes_final_basico <- intersect(top20_final, top20_basico)
+cat("\nVariables comunes entre Final y Básico:", length(vars_comunes_final_basico), "\n")
+
+# EXPORTAR TABLAS DE IMPORTANCIA
+write.csv(importance_basico, 
+          "importance_xgboost_basico_matematica.csv", 
+          row.names = FALSE)
+
+write.csv(importance_optimizado, 
+          "importance_xgboost_optimizado_matematica.csv", 
+          row.names = FALSE)
+
+write.csv(importance_final, 
+          "importance_xgboost_final_matematica.csv", 
+          row.names = FALSE)
+
+cat("\n✓ Tablas de importancia guardadas\n")
+
+# GRÁFICO COMPARATIVO - Top 10 de cada modelo
+library(ggplot2)
+
+# Preparar datos para comparación
+top10_basico_df <- head(importance_basico, 10)
+top10_basico_df$Modelo <- "Básico"
+
+top10_optimizado_df <- head(importance_optimizado, 10)
+top10_optimizado_df$Modelo <- "Optimizado"
+
+top10_final_df <- head(importance_final, 10)
+top10_final_df$Modelo <- "Final"
+
+# Combinar
+comparacion_completa <- rbind(
+  top10_basico_df[, c("Feature", "Gain", "Modelo")],
+  top10_optimizado_df[, c("Feature", "Gain", "Modelo")],
+  top10_final_df[, c("Feature", "Gain", "Modelo")]
+)
+
+# Gráfico comparativo
+ggplot(comparacion_completa, aes(x = reorder(Feature, Gain), y = Gain, fill = Modelo)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  coord_flip() +
+  labs(title = "Comparación Top 10 Variables - XGBoost Matemática",
+       subtitle = "Básico vs Optimizado vs Final",
+       x = "Variable",
+       y = "Importancia (Gain)") +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  scale_fill_manual(values = c("Básico" = "#E74C3C", 
+                                "Optimizado" = "#3498DB", 
+                                "Final" = "#2ECC71"))
+
+# Resumen ejecutivo
+cat("\n")
+cat("========================================\n")
+cat("       RESUMEN EJECUTIVO\n")
+cat("========================================\n")
+cat("Variable #1 en Básico:    ", importance_basico$Feature[1], 
+    " (Gain:", round(importance_basico$Gain[1], 4), ")\n")
+cat("Variable #1 en Optimizado:", importance_optimizado$Feature[1], 
+    " (Gain:", round(importance_optimizado$Gain[1], 4), ")\n")
+cat("Variable #1 en Final:     ", importance_final$Feature[1], 
+    " (Gain:", round(importance_final$Gain[1], 4), ")\n")
+cat("========================================\n")
+```
+
